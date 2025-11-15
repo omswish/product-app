@@ -1,5 +1,4 @@
-import pool from '../config/database.js';
-import bcrypt from 'bcryptjs';
+import User from '../models/User.js';
 import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
 
@@ -14,31 +13,21 @@ export const registerUser = async (req, res) => {
     }
 
     // Check if user already exists
-    const userExists = await pool.query(
-      'SELECT * FROM users WHERE email = $1',
-      [email]
-    );
-
-    if (userExists.rows.length > 0) {
+    const existingUser = await User.findByEmail(email);
+    if (existingUser) {
       return res.status(400).json({ error: 'User already exists' });
     }
 
-    // Hash password
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    // Insert user
-    const result = await pool.query(
-      'INSERT INTO users (username, email, password) VALUES ($1, $2, $3) RETURNING id, username, email',
-      [username, email, hashedPassword]
-    );
+    // Create new user using User model
+    const newUser = await User.create(username, email, password);
 
     res.status(201).json({
       message: 'User registered successfully',
-      user: result.rows[0],
+      user: newUser.toJSON(),
     });
   } catch (error) {
     console.error('Registration error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    res.status(500).json({ error: error.message || 'Internal server error' });
   }
 };
 
@@ -50,65 +39,35 @@ export const loginUser = async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required' });
     }
 
-    // HARDCODED TEST USER FOR DEVELOPMENT
-    if (email === 'hello@hi.com' && password === 'hello') {
-      const token = jwt.sign(
-        { id: 1, email: 'hello@hi.com' },
-        process.env.JWT_SECRET,
-        { expiresIn: '24h' }
-      );
-
-      return res.status(200).json({
-        message: 'Login successful',
-        token,
-        user: {
-          id: 1,
-          username: 'testuser',
-          email: 'hello@hi.com',
-        },
-      });
-    }
-
-    // Try to find user in database
     try {
-      const result = await pool.query(
-        'SELECT * FROM users WHERE email = $1',
-        [email]
-      );
+      // Find user in database using User model
+      const user = await User.findByEmail(email);
 
-      if (result.rows.length === 0) {
+      if (!user) {
         return res.status(401).json({ error: 'Invalid email or password' });
       }
 
-      const user = result.rows[0];
-
-      // Compare password
-      const passwordMatch = await bcrypt.compare(password, user.password);
+      // Verify password using model method
+      const passwordMatch = await user.verifyPassword(password);
 
       if (!passwordMatch) {
         return res.status(401).json({ error: 'Invalid email or password' });
       }
 
-      // Generate JWT token
-      const token = jwt.sign(
-        { id: user.id, email: user.email },
-        process.env.JWT_SECRET,
-        { expiresIn: '24h' }
-      );
+      // Generate JWT token using model's toJWTPayload method
+      const tokenPayload = user.toJWTPayload();
+      const token = jwt.sign(tokenPayload, process.env.JWT_SECRET, {
+        expiresIn: '24h',
+      });
 
       res.status(200).json({
         message: 'Login successful',
         token,
-        user: {
-          id: user.id,
-          username: user.username,
-          email: user.email,
-        },
+        user: user.toJSON(),
       });
     } catch (dbError) {
-      // If database is not available, only hardcoded user will work
-      console.log('Database connection failed, using test credentials only');
-      return res.status(401).json({ error: 'Invalid email or password' });
+      console.error('Database error:', dbError);
+      return res.status(500).json({ error: 'Database connection failed' });
     }
   } catch (error) {
     console.error('Login error:', error);
