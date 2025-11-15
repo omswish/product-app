@@ -1,0 +1,10 @@
+{
+  "name": "fullstack-ecommerce",
+  "version": "1.0.0",
+  "description": "Full-stack e-commerce app with React frontend and Node.js backend",
+  "private": true,
+  "workspaces": [
+    "backend",
+    "frontend"
+  ]
+}
